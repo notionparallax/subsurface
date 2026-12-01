@@ -190,4 +190,54 @@ void TestMerge::testMergeWeights()
 	}
 }
 
+// AI-generated (Claude)
+// A re-download with "prefer downloaded" should take the cylinder list from
+// the download, keep the user's cylinder type on matching gases, and drop
+// leftover cylinders that only the replaced dive computer referred to.
+void TestMerge::testPreferDownloadedCylinders()
+{
+	auto make_cyl = [](int o2_percent, const char *description, int size_ml) {
+		cylinder_t cyl;
+		cyl.gasmix.o2.permille = o2_percent * 10;
+		cyl.type.description = description;
+		cyl.type.size.mliter = size_ml;
+		return cyl;
+	};
+
+	// Old dive: a messy earlier import from the same computer.
+	dive a;
+	a.dcs[0].model = "Perdix AI";
+	a.dcs[0].deviceid = 1234;
+	a.cylinders.push_back(make_cyl(99, "", 0));	   // switched-off gas
+	a.cylinders.push_back(make_cyl(32, "AL80", 11100)); // user-entered type
+	a.cylinders.push_back(make_cyl(51, "", 0));	   // switched-off gas
+
+	// New download: one gas, two sidemount tanks.
+	dive b;
+	b.dcs[0].model = "Perdix AI";
+	b.dcs[0].deviceid = 1234;
+	b.cylinders.push_back(make_cyl(32, "", 0));
+	b.cylinders.push_back(make_cyl(32, "", 0));
+
+	auto merged = dive::create_merged_dive(a, b, 0, true);
+	QCOMPARE(static_cast<int>(merged->cylinders.size()), 2);
+	QCOMPARE(merged->cylinders[0].gasmix.o2.permille, 320);
+	QCOMPARE(merged->cylinders[0].type.description, std::string("AL80"));
+	QCOMPARE(merged->cylinders[0].type.size.mliter, 11100);
+	QCOMPARE(merged->cylinders[1].gasmix.o2.permille, 320);
+	QCOMPARE(merged->cylinders[1].type.description, std::string());
+	QCOMPARE(static_cast<int>(merged->dcs.size()), 1);
+
+	// Without "prefer downloaded", the old cylinders are all kept.
+	auto kept = dive::create_merged_dive(a, b, 0, false);
+	QCOMPARE(static_cast<int>(kept->cylinders.size()), 4);
+
+	// A download without any cylinder data keeps the existing cylinders.
+	dive c;
+	c.dcs[0].model = "Perdix AI";
+	c.dcs[0].deviceid = 1234;
+	auto fallback = dive::create_merged_dive(a, c, 0, true);
+	QCOMPARE(static_cast<int>(fallback->cylinders.size()), 3);
+}
+
 QTEST_GUILESS_MAIN(TestMerge)
