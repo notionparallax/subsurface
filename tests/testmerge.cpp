@@ -250,4 +250,66 @@ void TestMerge::testPreferDownloadedCylinders()
 	QCOMPARE(static_cast<int>(fallback->cylinders.size()), 3);
 }
 
+// AI-generated (Claude)
+/**
+ * @brief testPreferDownloadedCylindersByTank checks that a re-download with
+ * "prefer downloaded" carries a cylinder's type over to the cylinder with the same
+ * tank readings, even if the gas mix differs, and to a gas mix within 1%
+ */
+void TestMerge::testPreferDownloadedCylindersByTank()
+{
+	auto make_cyl = [](int o2_permille, const char *description, int size_ml) {
+		cylinder_t cyl;
+		cyl.gasmix.o2.permille = o2_permille;
+		cyl.type.description = description;
+		cyl.type.size.mliter = size_ml;
+		return cyl;
+	};
+	// Two samples with readings of two tanks, on sensors 0 and 1
+	auto add_samples = [](divecomputer &dc, int start0, int end0, int start1, int end1) {
+		for (int i = 0; i < 2; i++) {
+			sample s;
+			s.time.seconds = i * 60;
+			s.depth.mm = 10000;
+			s.sensor[0] = 0;
+			s.pressure[0].mbar = i ? end0 : start0;
+			s.sensor[1] = 1;
+			s.pressure[1].mbar = i ? end1 : start1;
+			dc.samples.push_back(s);
+		}
+	};
+
+	// Old dive: an earlier import put the first sidemount tank on EAN50, the
+	// user entered the sizes, and oxygen as 100%.
+	dive a;
+	a.dcs[0].model = "Perdix 2";
+	a.dcs[0].deviceid = 1234;
+	a.cylinders.push_back(make_cyl(500, "D12 left", 12200));
+	a.cylinders.push_back(make_cyl(0, "D12 right", 12200));
+	a.cylinders.push_back(make_cyl(1000, "AL40", 5700));
+	add_samples(a.dcs[0], 210000, 90000, 213000, 116000);
+
+	// New download: both tanks on air, then EAN50 and 99% oxygen without tanks.
+	dive b;
+	b.dcs[0].model = "Perdix 2";
+	b.dcs[0].deviceid = 1234;
+	b.cylinders.push_back(make_cyl(0, "", 0));
+	b.cylinders.push_back(make_cyl(0, "", 0));
+	b.cylinders.push_back(make_cyl(500, "", 0));
+	b.cylinders.push_back(make_cyl(990, "", 0));
+	add_samples(b.dcs[0], 210000, 90000, 213000, 116000);
+
+	auto merged = dive::create_merged_dive(a, b, 0, true);
+	QCOMPARE(static_cast<int>(merged->cylinders.size()), 4);
+	QCOMPARE(merged->cylinders[0].gasmix.o2.permille, 0);
+	QCOMPARE(merged->cylinders[0].type.description, std::string("D12 left"));
+	QCOMPARE(merged->cylinders[1].gasmix.o2.permille, 0);
+	QCOMPARE(merged->cylinders[1].type.description, std::string("D12 right"));
+	QCOMPARE(merged->cylinders[2].gasmix.o2.permille, 500);
+	QCOMPARE(merged->cylinders[2].type.description, std::string());
+	QCOMPARE(merged->cylinders[3].gasmix.o2.permille, 990);
+	QCOMPARE(merged->cylinders[3].type.description, std::string("AL40"));
+	QCOMPARE(merged->cylinders[3].type.size.mliter, 5700);
+}
+
 QTEST_GUILESS_MAIN(TestMerge)

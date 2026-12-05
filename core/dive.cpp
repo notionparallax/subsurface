@@ -1973,21 +1973,83 @@ static void report_cylinder_fix(struct dive &res, const struct dive &a, const in
 }
 
 // AI-generated (Claude)
-/*
- * Merge the cylinders of an existing dive 'a' with those of a re-downloaded
- * dive 'b', when the user asked to prefer the downloaded data.
- *
- * The downloaded dive's cylinders form the base, so that the gas list,
- * cylinder order and sensor assignment come from the new download. Each
- * existing cylinder is matched to a downloaded one by gas mix and use; on a
- * match, the cylinder type entered by the user (size, working pressure,
- * description) is carried over. An existing cylinder without a match is
- * kept only if a dive computer that will survive the merge (i.e. not the
- * one being replaced by the download) still refers to it. Everything else
- * is assumed to be left over from an earlier import and is dropped.
- *
- * If the download has no cylinder information at all, fall back to the
- * regular merge, so that hand-entered cylinders are not lost.
+/**
+ * @brief sensor_pressure_range finds the first and last pressure reading of a
+ * cylinder in the samples of a dive computer
+ * @param dc The dive computer.
+ * @param idx The cylinder index, as the sensor of the samples refers to it.
+ * @return The first and last reading, both 0 if there is none.
+ */
+static std::pair<pressure_t, pressure_t> sensor_pressure_range(const struct divecomputer &dc, int idx)
+{
+	pressure_t first, last;
+	for (const sample &s: dc.samples) {
+		for (int j = 0; j < MAX_SENSORS; j++) {
+			if (s.sensor[j] != idx || !s.pressure[j].mbar)
+				continue;
+			if (!first.mbar)
+				first = s.pressure[j];
+			last = s.pressure[j];
+		}
+	}
+	return { first, last };
+}
+
+// AI-generated (Claude)
+/**
+ * @brief same_tank_readings tells whether two cylinders have the readings of the
+ * same tank, e.g. of one transmitter in an earlier and in a new download
+ * @param a The first and last reading of one cylinder, see sensor_pressure_range().
+ * @param b The same for the other cylinder.
+ * @return true if both have readings, and the first and the last ones agree to
+ * within 1 bar.
+ */
+static bool same_tank_readings(const std::pair<pressure_t, pressure_t> &a, const std::pair<pressure_t, pressure_t> &b)
+{
+	const int tolerance = 1000; // mbar
+	return a.first.mbar && b.first.mbar &&
+	       std::abs(a.first.mbar - b.first.mbar) <= tolerance &&
+	       std::abs(a.second.mbar - b.second.mbar) <= tolerance;
+}
+
+// AI-generated (Claude)
+/**
+ * @brief near_gasmix tells whether two gas mixes differ by at most 1% oxygen and
+ * 1% helium, e.g. oxygen entered as 100% and reported by the dive computer as 99%
+ * @param a One gas mix.
+ * @param b The other.
+ * @return true if the two are that close.
+ */
+static bool near_gasmix(struct gasmix a, struct gasmix b)
+{
+	return std::abs(get_o2(a) - get_o2(b)) <= 10 && std::abs(get_he(a) - get_he(b)) <= 10;
+}
+
+// AI-generated (Claude)
+/**
+ * @brief merge_cylinders_prefer_downloaded merges the cylinders of an existing
+ * dive with those of a re-download of it, when the user asked to prefer the
+ * downloaded data
+ * The downloaded dive's cylinders form the base, so that the gas list, cylinder
+ * order and sensor assignment come from the new download. Each existing cylinder
+ * is matched to a downloaded one, and the cylinder type entered by the user
+ * (size, working pressure, description) is carried over to it. A size belongs to
+ * a tank, so the first match is the cylinder with the same pressure readings, i.e.
+ * the same transmitter: then the gas mix of the download wins, e.g. after an
+ * earlier import put a tank on the wrong gas mix. The rest are matched by gas mix
+ * and use, first the same gas mix and then one within 1%, e.g. oxygen entered as
+ * 100% and downloaded as 99%. If several downloaded cylinders could take an
+ * existing one, the first one is used. An existing cylinder without a match is
+ * kept only if a dive computer that will survive the merge (i.e. not the one
+ * being replaced by the download) still refers to it. Everything else is assumed
+ * to be left over from an earlier import and is dropped.
+ * If the download has no cylinder information at all, the regular merge is used,
+ * so that hand-entered cylinders are not lost.
+ * @param res The merged dive, whose cylinders are set.
+ * @param a The existing dive.
+ * @param b The downloaded dive.
+ * @param mapping_a For each cylinder of a, its index in res, or -1 if dropped.
+ * @param mapping_b For each cylinder of b, its index in res, or -1 if dropped.
  */
 static void merge_cylinders_prefer_downloaded(struct dive &res, const struct dive &a, const struct dive &b,
 					      int mapping_a[], int mapping_b[])
@@ -2012,26 +2074,52 @@ static void merge_cylinders_prefer_downloaded(struct dive &res, const struct div
 	}
 	std::vector<bool> matched(res.cylinders.size(), false);
 
-	for (size_t i = 0; i < a.cylinders.size(); i++) {
-		int idx = static_cast<int>(i);
-		if (!cylinder_in_use(&a, idx))
-			continue;
-		const cylinder_t &old_cyl = a.cylinders[i];
+	// The readings of each cylinder, in the downloaded dive and in the dive
+	// computer of the existing dive that the download replaces
+	std::vector<std::pair<pressure_t, pressure_t>> new_readings;
+	for (size_t i: used_b)
+		new_readings.push_back(sensor_pressure_range(b.dcs[0], static_cast<int>(i)));
+	auto replaced_dc = std::find_if(a.dcs.begin(), a.dcs.end(),
+					[&b](const divecomputer &dc) { return might_be_same_device(b.dcs[0], dc); });
 
-		// Match on gas and use only; manual pressures from an earlier
-		// (possibly wrong) import should not prevent a match.
-		int j = -1;
+	/**
+	 * The first unmatched downloaded cylinder that the existing cylinder idx
+	 * matches in a pass: 0 by tank readings, 1 by the same gas mix and use,
+	 * 2 by a gas mix within 1% and the same use. -1 if there is none.
+	 */
+	auto find_match = [&](int idx, int pass) {
+		const cylinder_t &old_cyl = a.cylinders[idx];
+		std::pair<pressure_t, pressure_t> old_readings;
+		if (pass == 0) {
+			if (replaced_dc == a.dcs.end())
+				return -1;
+			old_readings = sensor_pressure_range(*replaced_dc, idx);
+		}
 		for (size_t k = 0; k < res.cylinders.size(); k++) {
 			if (matched[k])
 				continue;
-			if (!same_gasmix(old_cyl.gasmix, res.cylinders[k].gasmix) ||
-			    old_cyl.cylinder_use != res.cylinders[k].cylinder_use)
-				continue;
-			j = static_cast<int>(k);
-			break;
+			const cylinder_t &cyl = res.cylinders[k];
+			bool match = pass == 0 ? same_tank_readings(old_readings, new_readings[k]) :
+				     old_cyl.cylinder_use == cyl.cylinder_use &&
+				     (pass == 1 ? same_gasmix(old_cyl.gasmix, cyl.gasmix) : near_gasmix(old_cyl.gasmix, cyl.gasmix));
+			if (match)
+				return static_cast<int>(k);
 		}
+		return -1;
+	};
 
-		if (j >= 0) {
+	// Matching by tank comes first, so that a match on gas mix doesn't take
+	// the tank. Manual pressures from an earlier (possibly wrong) import
+	// should not prevent a match.
+	for (int pass = 0; pass < 3; pass++) {
+		for (size_t i = 0; i < a.cylinders.size(); i++) {
+			int idx = static_cast<int>(i);
+			if (mapping_a[i] >= 0 || !cylinder_in_use(&a, idx))
+				continue;
+			int j = find_match(idx, pass);
+			if (j < 0)
+				continue;
+			const cylinder_t &old_cyl = a.cylinders[i];
 			cylinder_t &target = res.cylinders[j];
 			if (old_cyl.type.size.mliter)
 				target.type.size = old_cyl.type.size;
@@ -2041,9 +2129,13 @@ static void merge_cylinders_prefer_downloaded(struct dive &res, const struct div
 				target.type.description = old_cyl.type.description;
 			matched[j] = true;
 			mapping_a[i] = j;
-			continue;
 		}
+	}
 
+	for (size_t i = 0; i < a.cylinders.size(); i++) {
+		int idx = static_cast<int>(i);
+		if (mapping_a[i] >= 0 || !cylinder_in_use(&a, idx))
+			continue;
 		// Unmatched: keep only if a dive computer other than the
 		// replaced one still refers to this cylinder.
 		bool referenced = std::any_of(a.dcs.begin(), a.dcs.end(),
@@ -2054,7 +2146,7 @@ static void merge_cylinders_prefer_downloaded(struct dive &res, const struct div
 		if (!referenced)
 			continue;
 		mapping_a[i] = static_cast<int>(res.cylinders.size());
-		res.cylinders.push_back(old_cyl);
+		res.cylinders.push_back(a.cylinders[i]);
 		matched.push_back(true);
 	}
 

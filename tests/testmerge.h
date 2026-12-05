@@ -15,6 +15,7 @@ private slots:
 	void testReimportDoesNotReplaceUnchangedDives();
 	void testMergeWeights();
 	void testPreferDownloadedCylinders();
+	void testPreferDownloadedCylindersByTank();
 };
 
 #endif
