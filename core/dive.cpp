@@ -1943,7 +1943,8 @@ static void report_cylinder_fix(struct dive &res, const struct dive &a, const in
 		before += describe_cylinder(cyl);
 		if (!in_use)
 			before += " (unused)";
-		if (mapping_a[i] >= 0 && !same_gasmix(cyl.gasmix, res.cylinders[mapping_a[i]].gasmix)) {
+		if (mapping_a[i] >= 0 && (std::abs(get_o2(cyl.gasmix) - get_o2(res.cylinders[mapping_a[i]].gasmix)) > 10 ||
+					    std::abs(get_he(cyl.gasmix) - get_he(res.cylinders[mapping_a[i]].gasmix)) > 10)) {
 			before += " (GAS NOW " + res.cylinders[mapping_a[i]].gasmix.name() + ")";
 			gas_changed = true;
 		}
