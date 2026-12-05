@@ -1912,7 +1912,8 @@ static std::string describe_cylinder(const cylinder_t &cyl)
  * cylinders with the result. If they differ, tag the merged dive
  * "cyl-fixed", and also "cyl-dropped" if a dropped old cylinder looks
  * hand-entered (marked manually added, or has a size, description or
- * start/end pressure). Gas-only cylinders from a dive computer are not
+ * start/end pressure), and "cyl-gas-changed" if an old cylinder was matched
+ * by its tank readings to a downloaded one with another gas mix. Gas-only cylinders from a dive computer are not
  * flagged, since dropping those is the point of the fix.
  * Write one line per changed dive to stderr and append it to
  * ~/subsurface-cylinder-report.txt.
@@ -1933,6 +1934,7 @@ static void report_cylinder_fix(struct dive &res, const struct dive &a, const in
 	std::string before, after;
 	int dropped = 0;
 	bool risky_drop = false;
+	bool gas_changed = false;
 	for (size_t i = 0; i < a.cylinders.size(); i++) {
 		const cylinder_t &cyl = a.cylinders[i];
 		bool in_use = a.is_cylinder_used(static_cast<int>(i));
@@ -1941,6 +1943,10 @@ static void report_cylinder_fix(struct dive &res, const struct dive &a, const in
 		before += describe_cylinder(cyl);
 		if (!in_use)
 			before += " (unused)";
+		if (mapping_a[i] >= 0 && !same_gasmix(cyl.gasmix, res.cylinders[mapping_a[i]].gasmix)) {
+			before += " (GAS NOW " + res.cylinders[mapping_a[i]].gasmix.name() + ")";
+			gas_changed = true;
+		}
 		if (mapping_a[i] < 0) {
 			before += " (DROPPED)";
 			dropped++;
@@ -1958,10 +1964,12 @@ static void report_cylinder_fix(struct dive &res, const struct dive &a, const in
 	taglist_add_tag(res.tags, "cyl-fixed");
 	if (risky_drop)
 		taglist_add_tag(res.tags, "cyl-dropped");
+	if (gas_changed)
+		taglist_add_tag(res.tags, "cyl-gas-changed");
 
 	std::string line = format_string_std("#%d %s  before: %s  ->  after: %s  [dropped %d]%s\n",
 					     a.number, format_datetime(a.when).c_str(), before.c_str(), after.c_str(),
-					     dropped, risky_drop ? " CHECK" : "");
+					     dropped, risky_drop || gas_changed ? " CHECK" : "");
 	fputs(line.c_str(), stderr);
 	if (const char *home = getenv("HOME")) {
 		std::string path = std::string(home) + "/subsurface-cylinder-report.txt";
