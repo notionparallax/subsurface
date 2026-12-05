@@ -8,6 +8,7 @@
 #include "core/file.h"
 #include "core/trip.h"
 #include "core/pref.h"
+#include "core/sample.h"
 #include "core/tag.h"
 #include <QTextStream>
 
@@ -265,8 +266,14 @@ void TestMerge::testPreferDownloadedCylindersByTank()
 		cyl.type.size.mliter = size_ml;
 		return cyl;
 	};
-	// Two samples with readings of two tanks, on sensors 0 and 1
-	auto add_samples = [](divecomputer &dc, int start0, int end0, int start1, int end1) {
+	// Two samples with readings of two tanks, on sensors 0 and 1, and the
+	// readings on the cylinders, as fixing up the dive sets them
+	auto add_samples = [](dive &d, int start0, int end0, int start1, int end1) {
+		d.cylinders[0].sample_start.mbar = start0;
+		d.cylinders[0].sample_end.mbar = end0;
+		d.cylinders[1].sample_start.mbar = start1;
+		d.cylinders[1].sample_end.mbar = end1;
+		divecomputer &dc = d.dcs[0];
 		for (int i = 0; i < 2; i++) {
 			sample s;
 			s.time.seconds = i * 60;
@@ -287,7 +294,7 @@ void TestMerge::testPreferDownloadedCylindersByTank()
 	a.cylinders.push_back(make_cyl(500, "D12 left", 12200));
 	a.cylinders.push_back(make_cyl(0, "D12 right", 12200));
 	a.cylinders.push_back(make_cyl(1000, "AL40", 5700));
-	add_samples(a.dcs[0], 210000, 90000, 213000, 116000);
+	add_samples(a, 210000, 90000, 213000, 116000);
 
 	// New download: both tanks on air, then EAN50 and 99% oxygen without tanks.
 	dive b;
@@ -297,7 +304,7 @@ void TestMerge::testPreferDownloadedCylindersByTank()
 	b.cylinders.push_back(make_cyl(0, "", 0));
 	b.cylinders.push_back(make_cyl(500, "", 0));
 	b.cylinders.push_back(make_cyl(990, "", 0));
-	add_samples(b.dcs[0], 210000, 90000, 213000, 116000);
+	add_samples(b, 210000, 90000, 213000, 116000);
 
 	auto merged = dive::create_merged_dive(a, b, 0, true);
 	QCOMPARE(static_cast<int>(merged->cylinders.size()), 4);
