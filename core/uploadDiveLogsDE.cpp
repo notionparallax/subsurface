@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <errno.h>
+#include <clocale>
 #include "core/errorhelper.h"
 #include "core/qthelper.h"
 #include "core/dive.h"

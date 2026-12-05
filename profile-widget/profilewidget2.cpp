@@ -689,9 +689,11 @@ void ProfileWidget2::contextMenuEvent(QContextMenuEvent *event)
 				QString label = existingSensor != NO_SENSOR ?
 					tr("Cyl. %1: %2 (currently: sensor %3)").arg(otherCylinder + 1).arg(gasName).arg(existingSensor + 1) :
 					tr("Cyl. %1: %2").arg(otherCylinder + 1).arg(gasName);
+				// Copy the structured binding: older Apple clang cannot capture one.
+				int cylinder = otherCylinder;
 				reassignSensor->addAction(label,
-							   [this, otherCylinder, pressureTrackSensor] {
-								   Command::editSensors(otherCylinder, pressureTrackSensor, dc);
+							   [this, cylinder, pressureTrackSensor] {
+								   Command::editSensors(cylinder, pressureTrackSensor, dc);
 							   });
 			}
 		}
