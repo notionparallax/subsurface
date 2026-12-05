@@ -8,6 +8,7 @@
 #include "core/file.h"
 #include "core/trip.h"
 #include "core/pref.h"
+#include "core/tag.h"
 #include <QTextStream>
 
 void TestMerge::initTestCase()
@@ -227,6 +228,15 @@ void TestMerge::testPreferDownloadedCylinders()
 	QCOMPARE(merged->cylinders[1].gasmix.o2.permille, 320);
 	QCOMPARE(merged->cylinders[1].type.description, std::string());
 	QCOMPARE(static_cast<int>(merged->dcs.size()), 1);
+	// TEST INSTRUMENTATION - local test builds only, remove before any PR.
+	std::string tags = taglist_get_tagstring(merged->tags);
+	QVERIFY(tags.find("cyl-fixed") != std::string::npos);
+	QVERIFY(tags.find("cyl-dropped") == std::string::npos);
+	// A hand-entered cylinder no dive computer knows about is dropped and flagged.
+	dive a2 = a;
+	a2.cylinders.push_back(make_cyl(21, "AL40", 5700));
+	auto merged2 = dive::create_merged_dive(a2, b, 0, true);
+	QVERIFY(taglist_get_tagstring(merged2->tags).find("cyl-dropped") != std::string::npos);
 
 	// Without "prefer downloaded", the old cylinders are all kept.
 	auto kept = dive::create_merged_dive(a, b, 0, false);

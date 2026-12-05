@@ -26,6 +26,7 @@
 #include "pref.h"
 #include "range.h"
 #include "sample.h"
+#include "subsurface-time.h"
 #include "tag.h"
 #include "tanksensormapping.h"
 #include "trip.h"
@@ -1888,6 +1889,90 @@ static bool dc_references_cylinder(const struct dive &d, const struct divecomput
 }
 
 // AI-generated (Claude)
+// TEST INSTRUMENTATION - local test builds only, remove before any PR.
+/*
+ * Short text for one cylinder, e.g. "EAN32 11.1l AL80".
+ */
+static std::string describe_cylinder(const cylinder_t &cyl)
+{
+	std::string s = cyl.gasmix.name();
+	if (cyl.type.size.mliter)
+		s += format_string_std(" %.1fl", cyl.type.size.mliter / 1000.0);
+	if (!cyl.type.description.empty())
+		s += " " + cyl.type.description;
+	if (cyl.cylinder_use != OC_GAS)
+		s += format_string_std(" [%s]", cylinderuse_text[cyl.cylinder_use]);
+	return s;
+}
+
+// AI-generated (Claude)
+// TEST INSTRUMENTATION - local test builds only, remove before any PR.
+/*
+ * After a "prefer downloaded" cylinder merge, compare the old dive's
+ * cylinders with the result. If they differ, tag the merged dive
+ * "cyl-fixed", and also "cyl-dropped" if a dropped old cylinder looks
+ * hand-entered (marked manually added, or has a size, description or
+ * start/end pressure). Gas-only cylinders from a dive computer are not
+ * flagged, since dropping those is the point of the fix.
+ * Write one line per changed dive to stderr and append it to
+ * ~/subsurface-cylinder-report.txt.
+ */
+static void report_cylinder_fix(struct dive &res, const struct dive &a, const int mapping_a[])
+{
+	bool changed = res.cylinders.size() != a.cylinders.size();
+	for (size_t i = 0; !changed && i < a.cylinders.size(); i++) {
+		const cylinder_t &o = a.cylinders[i];
+		const cylinder_t &n = res.cylinders[i];
+		changed = mapping_a[i] != static_cast<int>(i) || !same_gasmix(o.gasmix, n.gasmix) ||
+			  o.cylinder_use != n.cylinder_use || o.type.size.mliter != n.type.size.mliter ||
+			  o.type.description != n.type.description;
+	}
+	if (!changed)
+		return;
+
+	std::string before, after;
+	int dropped = 0;
+	bool risky_drop = false;
+	for (size_t i = 0; i < a.cylinders.size(); i++) {
+		const cylinder_t &cyl = a.cylinders[i];
+		bool in_use = a.is_cylinder_used(static_cast<int>(i));
+		if (!before.empty())
+			before += ", ";
+		before += describe_cylinder(cyl);
+		if (!in_use)
+			before += " (unused)";
+		if (mapping_a[i] < 0) {
+			before += " (DROPPED)";
+			dropped++;
+			if (cyl.manually_added || cyl.type.size.mliter || !cyl.type.description.empty() ||
+			    cyl.start.mbar || cyl.end.mbar)
+				risky_drop = true;
+		}
+	}
+	for (const cylinder_t &cyl: res.cylinders) {
+		if (!after.empty())
+			after += ", ";
+		after += describe_cylinder(cyl);
+	}
+
+	taglist_add_tag(res.tags, "cyl-fixed");
+	if (risky_drop)
+		taglist_add_tag(res.tags, "cyl-dropped");
+
+	std::string line = format_string_std("#%d %s  before: %s  ->  after: %s  [dropped %d]%s\n",
+					     a.number, format_datetime(a.when).c_str(), before.c_str(), after.c_str(),
+					     dropped, risky_drop ? " CHECK" : "");
+	fputs(line.c_str(), stderr);
+	if (const char *home = getenv("HOME")) {
+		std::string path = std::string(home) + "/subsurface-cylinder-report.txt";
+		if (FILE *f = fopen(path.c_str(), "a")) {
+			fputs(line.c_str(), f);
+			fclose(f);
+		}
+	}
+}
+
+// AI-generated (Claude)
 /*
  * Merge the cylinders of an existing dive 'a' with those of a re-downloaded
  * dive 'b', when the user asked to prefer the downloaded data.
@@ -1972,6 +2057,8 @@ static void merge_cylinders_prefer_downloaded(struct dive &res, const struct div
 		res.cylinders.push_back(old_cyl);
 		matched.push_back(true);
 	}
+
+	report_cylinder_fix(res, a, mapping_a);
 }
 
 static void merge_equipment(struct dive &res, const struct dive &a, const struct dive &b)
