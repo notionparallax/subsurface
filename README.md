@@ -133,3 +133,4 @@ In fall of 2012 Dirk Hohndel took over as maintainer of Subsurface.
 
 quick push 1
 quick push 2
+CI summary test: new push with build workflows disabled (2026-12-19).
